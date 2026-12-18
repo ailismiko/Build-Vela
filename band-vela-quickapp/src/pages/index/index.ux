@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <!-- 主界面：当前策略组与节点列表 -->
+    <!-- 主界面：当前策略组与双列节点网格 -->
     <div class="view" if="{{ view === 'nodes' }}">
       <!-- 顶部策略组卡片（点击进独立选组页） -->
       <div class="group-card" onclick="openGroupPicker">
@@ -21,43 +21,59 @@
         <text class="{{ testing ? 'action-btn primary busy' : 'action-btn primary' }}" onclick="testGroupDelay">{{ testing ? '测速中…' : '⚡ 测速' }}</text>
       </div>
 
-      <!-- 左右对齐状态条 -->
+      <!-- 状态条 -->
       <div class="stats-bar">
         <text class="stats-left">{{ currentNodes.length > 0 ? currentNodes.length + ' 节点' : '待加载' }}</text>
         <text class="stats-right" style="color: {{ statusColor }};">{{ statusText }}</text>
       </div>
 
-      <!-- 节点列表 -->
-      <list class="node-list" if="{{ currentNodes.length > 0 }}">
-        <list-item
-          for="{{ currentNodes }}"
-          type="node"
-          class="{{ $item.name === currentSelected ? 'node-item active' : 'node-item' }}"
-          onclick="selectNode($item.name)"
-        >
-          <div class="node-row-top">
-            <text class="node-dot" if="{{ $item.name === currentSelected }}">●</text>
-            <text class="node-name">{{ $item.name }}</text>
+      <!-- 双列节点网格（每排 2 个独立可点击卡片，97×64px 易点按） -->
+      <list class="node-list" if="{{ nodeRows.length > 0 }}">
+        <list-item for="{{ nodeRows }}" type="row" class="node-row">
+          <!-- 左卡片 -->
+          <div
+            class="{{ $item.left.name === currentSelected ? 'node-card active' : 'node-card' }}"
+            onclick="selectNode($item.left.name)"
+          >
+            <text class="node-name">{{ $item.left.name }}</text>
+            <div class="node-meta">
+              <text class="{{ $item.left.name === currentSelected ? 'node-dot' : 'node-dot-off' }}">
+                {{ $item.left.name === currentSelected ? '● 当前' : '切换' }}
+              </text>
+              <text class="node-delay" style="color: {{ getDelayColor($item.left.delay) }};">
+                {{ $item.left.delay > 0 ? $item.left.delay + 'ms' : '--' }}
+              </text>
+            </div>
           </div>
-          <div class="node-row-bottom">
-            <text class="{{ $item.name === currentSelected ? 'node-tag tag-active' : 'node-tag' }}">
-              {{ $item.name === currentSelected ? '使用中' : '点按切换' }}
-            </text>
-            <text class="node-delay" style="color: {{ getDelayColor($item.delay) }};">
-              {{ $item.delay > 0 ? $item.delay + ' ms' : '--' }}
-            </text>
+
+          <!-- 右卡片 -->
+          <div
+            if="{{ $item.right }}"
+            class="{{ $item.right.name === currentSelected ? 'node-card active' : 'node-card' }}"
+            onclick="selectNode($item.right.name)"
+          >
+            <text class="node-name">{{ $item.right.name }}</text>
+            <div class="node-meta">
+              <text class="{{ $item.right.name === currentSelected ? 'node-dot' : 'node-dot-off' }}">
+                {{ $item.right.name === currentSelected ? '● 当前' : '切换' }}
+              </text>
+              <text class="node-delay" style="color: {{ getDelayColor($item.right.delay) }};">
+                {{ $item.right.delay > 0 ? $item.right.delay + 'ms' : '--' }}
+              </text>
+            </div>
           </div>
+          <div class="node-card-empty" else></div>
         </list-item>
       </list>
 
       <div class="empty-box" else>
         <text class="empty-icon">◈</text>
-        <text class="empty-text">暂无节点</text>
-        <text class="empty-sub">点击「↻ 刷新」拉取</text>
+        <text class="empty-text">{{ statusText }}</text>
+        <text class="empty-sub">点「↻ 刷新」重试或换组</text>
       </div>
     </div>
 
-    <!-- 独立选择策略组界面（纯本地秒开，不拉大包防重启） -->
+    <!-- 独立选择策略组界面 -->
     <div class="view" else>
       <div class="picker-header">
         <text class="back-pill" onclick="closeGroupPicker">‹ 返回</text>
@@ -93,28 +109,28 @@ import { createFetchBridge } from '../../common/fetchBridge'
 
 const TEST_URL = 'http://www.gstatic.com/generate_204'
 
-// 内置全部 20 个常用策略组，避免 GET /proxies 大包撑爆手环内存导致卡死重启
-const DEFAULT_ALL_GROUPS = [
+// 已与 OpenClash 实测接口一字不差对齐的全部 20 个策略组
+const EXACT_ALL_GROUPS = [
   '🚀 节点选择',
-  '巴哈姆特',
+  '📺 巴哈姆特',
   'GLOBAL',
-  'YouTube',
-  'Netflix',
-  'Disney+',
-  'Telegram',
-  'GitHub',
-  'AI平台',
-  '哔哩哔哩',
-  'EMBY',
-  '苹果服务',
-  '微软服务',
-  '微软云盘',
-  '国外媒体',
-  '国内媒体',
-  '游戏平台',
-  '国内直连',
-  '漏网之鱼',
-  '谷歌 FCM'
+  '📹 YouTube',
+  '🎥 Netflix',
+  '🎥 Disney+',
+  '🎶 AI平台',
+  '📲 Telegram',
+  '😺 GitHub',
+  '📺 哔哩哔哩',
+  '📺 EMBY',
+  '🍎 苹果服务',
+  'Ⓜ️ 微软服务',
+  'Ⓜ️ 微软云盘',
+  '🌍 国外媒体',
+  '🌏 国内媒体',
+  '🎮 游戏平台',
+  '🎯 国内直连',
+  '🐟 漏网之鱼',
+  '📢 谷歌 FCM'
 ]
 
 export default {
@@ -125,22 +141,15 @@ export default {
     currentGroupName: '🚀 节点选择',
     currentSelected: '',
     currentNodes: [],
+    nodeRows: [],
+    reqSeq: 0,
     testing: false,
     statusText: '连接网桥中…',
     statusColor: '#94a3b8'
   },
 
   onInit() {
-    // 合并 config.js 里的组和内置全部组（去重，保留用户自定义顺序优先）
-    const merged = []
-    const src = (cfg.groups && cfg.groups.length > 0 ? cfg.groups : []).concat(DEFAULT_ALL_GROUPS)
-    for (let i = 0; i < src.length; i++) {
-      const name = src[i]
-      if (name && merged.indexOf(name) < 0) {
-        merged.push(name)
-      }
-    }
-    this.groups = merged
+    this.groups = EXACT_ALL_GROUPS.slice()
     this.currentGroupName = this.groups[0] || '🚀 节点选择'
     this.bridge = createFetchBridge((st) => {
       const isErr = st.indexOf('失败') >= 0 || st.indexOf('异常') >= 0 || st.indexOf('未知') >= 0
@@ -154,6 +163,17 @@ export default {
   setStatus(text, color) {
     this.statusText = text
     this.statusColor = color || '#94a3b8'
+  },
+
+  rebuildRows(list) {
+    const rows = []
+    for (let i = 0; i < list.length; i += 2) {
+      rows.push({
+        left: list[i],
+        right: i + 1 < list.length ? list[i + 1] : null
+      })
+    }
+    this.nodeRows = rows
   },
 
   buildHeaders(extra) {
@@ -189,20 +209,28 @@ export default {
     this.currentGroupName = groupName
     this.currentSelected = ''
     this.currentNodes = []
+    this.nodeRows = []
+    this.testing = false
     this.loadCurrentGroup()
   },
 
   loadCurrentGroup() {
+    const seq = ++this.reqSeq
     const g = this.currentGroupName
     this.setStatus('加载中…', '#38bdf8')
     const url = this.baseUrl() + '/proxies/' + encodeURIComponent(g)
     this.bridge.fetch(url, {
       method: 'GET',
       headers: this.buildHeaders(),
-      timeout: 8000
+      timeout: 15000
     }).then((res) => {
+      if (seq !== this.reqSeq) return
       if (!res.ok) {
-        this.setStatus('HTTP ' + res.status, '#f87171')
+        if (res.status === 404) {
+          this.setStatus('404 组名不匹配', '#f87171')
+        } else {
+          this.setStatus('HTTP ' + res.status, '#f87171')
+        }
         return
       }
       const obj = JSON.parse(res.body)
@@ -213,14 +241,16 @@ export default {
         list.push({ name: all[i], delay: 0 })
       }
       this.currentNodes = list
+      this.rebuildRows(list)
       this.setStatus('已就绪', '#4ade80')
     }).catch((err) => {
-      this.setStatus(err.message || '加载失败', '#f87171')
+      if (seq !== this.reqSeq) return
+      this.setStatus(err.message || '加载超时', '#f87171')
     })
   },
 
   selectNode(name) {
-    if (name === this.currentSelected) return
+    if (!name || name === this.currentSelected) return
     const g = this.currentGroupName
     this.setStatus('切换中…', '#38bdf8')
     const url = this.baseUrl() + '/proxies/' + encodeURIComponent(g)
@@ -228,7 +258,7 @@ export default {
       method: 'PUT',
       headers: this.buildHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ name: name }),
-      timeout: 8000
+      timeout: 12000
     }).then((res) => {
       if (res.ok || res.status === 204) {
         this.currentSelected = name
@@ -245,6 +275,7 @@ export default {
 
   testGroupDelay() {
     if (this.testing) return
+    const seq = this.reqSeq
     const g = this.currentGroupName
     this.testing = true
     this.setStatus('测速中…', '#fbbf24')
@@ -253,8 +284,9 @@ export default {
     this.bridge.fetch(url, {
       method: 'GET',
       headers: this.buildHeaders(),
-      timeout: 12000
+      timeout: 20000
     }).then((res) => {
+      if (seq !== this.reqSeq) return
       this.testing = false
       if (!res.ok) {
         this.setStatus('测速失败 ' + res.status, '#f87171')
@@ -273,9 +305,11 @@ export default {
         return da - db
       })
       this.currentNodes = updated
+      this.rebuildRows(updated)
       prompt.showToast({ message: '测速完成' })
       this.setStatus('已排序', '#4ade80')
     }).catch((err) => {
+      if (seq !== this.reqSeq) return
       this.testing = false
       this.setStatus(err.message || '测速超时', '#f87171')
     })
@@ -302,24 +336,24 @@ export default {
   flex-direction: column;
   width: 212px;
   height: 520px;
-  padding-top: 30px;
-  padding-left: 8px;
-  padding-right: 8px;
+  padding-top: 28px;
+  padding-left: 6px;
+  padding-right: 6px;
   padding-bottom: 14px;
 }
 
-/* 顶部策略组卡片 */
+/* 顶部策略组英雄卡片 */
 .group-card {
   flex-direction: column;
-  width: 196px;
-  background-color: #111827;
+  width: 200px;
+  background-color: #0f172a;
   border-width: 1px;
   border-color: #2563eb;
   border-radius: 20px;
-  padding-top: 9px;
-  padding-bottom: 9px;
-  padding-left: 12px;
-  padding-right: 12px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  padding-left: 11px;
+  padding-right: 11px;
 }
 
 .group-card-top {
@@ -348,9 +382,9 @@ export default {
 }
 
 .group-title {
-  margin-top: 4px;
+  margin-top: 3px;
   color: #f8fafc;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
@@ -359,7 +393,7 @@ export default {
 .group-now-row {
   flex-direction: row;
   align-items: center;
-  margin-top: 4px;
+  margin-top: 3px;
 }
 
 .now-dot {
@@ -376,22 +410,22 @@ export default {
   text-overflow: ellipsis;
 }
 
-/* 操作栏 */
+/* 双胶囊操作栏 */
 .actions {
   flex-direction: row;
   justify-content: space-between;
-  margin-top: 9px;
-  height: 38px;
+  margin-top: 8px;
+  height: 36px;
 }
 
 .action-btn {
-  width: 94px;
-  height: 38px;
+  width: 97px;
+  height: 36px;
   text-align: center;
-  border-radius: 19px;
-  background-color: #161d29;
+  border-radius: 18px;
+  background-color: #141c2b;
   border-width: 1px;
-  border-color: #283347;
+  border-color: #263349;
   color: #e2e8f0;
   font-size: 13px;
   font-weight: bold;
@@ -408,95 +442,97 @@ export default {
   border-color: #2563eb;
 }
 
-/* 状态条 */
+/* 状态栏 */
 .stats-bar {
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  margin-top: 8px;
-  margin-bottom: 6px;
-  padding-left: 6px;
-  padding-right: 6px;
+  margin-top: 7px;
+  margin-bottom: 5px;
+  padding-left: 5px;
+  padding-right: 5px;
   height: 16px;
 }
 
 .stats-left {
   color: #64748b;
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .stats-right {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
 }
 
-/* 节点列表 */
+/* 双列节点网格 */
 .node-list {
   flex: 1;
   flex-direction: column;
 }
 
-.node-item {
+.node-row {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  width: 200px;
+  height: 70px;
+}
+
+.node-card {
   flex-direction: column;
-  justify-content: center;
-  width: 196px;
-  height: 66px;
-  background-color: #11161f;
+  justify-content: space-between;
+  width: 97px;
+  height: 64px;
+  background-color: #111622;
   border-width: 1px;
   border-color: #1e293b;
-  border-radius: 18px;
-  margin-bottom: 7px;
-  padding-left: 12px;
-  padding-right: 12px;
+  border-radius: 16px;
+  padding-top: 7px;
+  padding-bottom: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.node-card-empty {
+  width: 97px;
+  height: 64px;
 }
 
 .active {
-  background-color: #0d2447;
+  background-color: #0d2548;
   border-width: 1px;
   border-color: #3b82f6;
 }
 
-.node-row-top {
+.node-name {
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: bold;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+
+.node-meta {
   flex-direction: row;
+  justify-content: space-between;
   align-items: center;
 }
 
 .node-dot {
   color: #22c55e;
-  font-size: 10px;
-  margin-right: 5px;
-}
-
-.node-name {
-  flex: 1;
-  color: #f8fafc;
-  font-size: 14px;
+  font-size: 9px;
   font-weight: bold;
-  lines: 1;
-  text-overflow: ellipsis;
 }
 
-.node-row-bottom {
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 5px;
-}
-
-.node-tag {
+.node-dot-off {
   color: #475569;
-  font-size: 10px;
-}
-
-.tag-active {
-  color: #60a5fa;
-  font-weight: bold;
+  font-size: 9px;
 }
 
 .node-delay {
-  font-size: 12px;
+  font-size: 10px;
   font-weight: bold;
 }
 
@@ -510,20 +546,22 @@ export default {
 
 .empty-icon {
   color: #334155;
-  font-size: 30px;
+  font-size: 28px;
 }
 
 .empty-text {
   margin-top: 8px;
   color: #e2e8f0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: bold;
+  text-align: center;
 }
 
 .empty-sub {
   margin-top: 4px;
   color: #64748b;
-  font-size: 11px;
+  font-size: 10px;
+  text-align: center;
 }
 
 /* 策略组选择界面 */
@@ -532,12 +570,14 @@ export default {
   justify-content: space-between;
   align-items: center;
   height: 36px;
+  padding-left: 2px;
+  padding-right: 4px;
 }
 
 .back-pill {
-  background-color: #161d29;
+  background-color: #141c2b;
   border-width: 1px;
-  border-color: #283347;
+  border-color: #263349;
   border-radius: 16px;
   padding-left: 11px;
   padding-right: 12px;
@@ -552,7 +592,6 @@ export default {
   color: #f8fafc;
   font-size: 15px;
   font-weight: bold;
-  margin-right: 4px;
 }
 
 .picker-sub {
@@ -572,19 +611,19 @@ export default {
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  width: 196px;
-  height: 54px;
-  background-color: #11161f;
+  width: 200px;
+  height: 52px;
+  background-color: #111622;
   border-width: 1px;
   border-color: #1e293b;
-  border-radius: 18px;
-  margin-bottom: 7px;
+  border-radius: 17px;
+  margin-bottom: 6px;
   padding-left: 12px;
   padding-right: 12px;
 }
 
 .group-active {
-  background-color: #0d2447;
+  background-color: #0d2548;
   border-color: #3b82f6;
 }
 

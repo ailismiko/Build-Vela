@@ -1,8 +1,8 @@
 {
   "package": "com.example.openclashband",
   "name": "OpenClash",
-  "versionName": "1.5.0",
-  "versionCode": 9,
+  "versionName": "1.6.1",
+  "versionCode": 11,
   "minPlatformVersion": 1000,
   "icon": "/common/logo.png",
   "deviceTypeList": [
