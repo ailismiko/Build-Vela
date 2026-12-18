@@ -2,11 +2,11 @@
   <div class="page">
     <!-- 主界面：当前策略组与节点列表 -->
     <div class="view" if="{{ view === 'nodes' }}">
-      <!-- 顶部可点击的策略组卡片 -->
+      <!-- 顶部策略组卡片（点击进独立选组页） -->
       <div class="group-card" onclick="openGroupPicker">
         <div class="group-card-top">
-          <text class="group-badge">策略组</text>
-          <text class="group-switch">切换 ▾</text>
+          <text class="group-badge">OPENCLASH</text>
+          <text class="group-switch-pill">切换 ▾</text>
         </div>
         <text class="group-title">{{ currentGroupName }}</text>
         <div class="group-now-row" if="{{ currentSelected }}">
@@ -15,14 +15,17 @@
         </div>
       </div>
 
-      <!-- 操作按钮栏 -->
+      <!-- 双胶囊操作栏 -->
       <div class="actions">
-        <text class="action-btn" onclick="loadCurrentGroup">刷新</text>
-        <text class="{{ testing ? 'action-btn primary busy' : 'action-btn primary' }}" onclick="testGroupDelay">{{ testing ? '测速中' : '测速' }}</text>
+        <text class="action-btn" onclick="loadCurrentGroup">↻ 刷新</text>
+        <text class="{{ testing ? 'action-btn primary busy' : 'action-btn primary' }}" onclick="testGroupDelay">{{ testing ? '测速中…' : '⚡ 测速' }}</text>
       </div>
 
-      <!-- 状态栏 -->
-      <text class="status-text" style="color: {{ statusColor }};">{{ statusText }}</text>
+      <!-- 左右对齐状态条 -->
+      <div class="stats-bar">
+        <text class="stats-left">{{ currentNodes.length > 0 ? currentNodes.length + ' 节点' : '待加载' }}</text>
+        <text class="stats-right" style="color: {{ statusColor }};">{{ statusText }}</text>
+      </div>
 
       <!-- 节点列表 -->
       <list class="node-list" if="{{ currentNodes.length > 0 }}">
@@ -37,31 +40,31 @@
             <text class="node-name">{{ $item.name }}</text>
           </div>
           <div class="node-row-bottom">
-            <text class="node-tag">{{ $item.name === currentSelected ? '当前使用' : '点击切换' }}</text>
+            <text class="{{ $item.name === currentSelected ? 'node-tag tag-active' : 'node-tag' }}">
+              {{ $item.name === currentSelected ? '使用中' : '点按切换' }}
+            </text>
             <text class="node-delay" style="color: {{ getDelayColor($item.delay) }};">
-              {{ $item.delay > 0 ? $item.delay + 'ms' : '--' }}
+              {{ $item.delay > 0 ? $item.delay + ' ms' : '--' }}
             </text>
           </div>
         </list-item>
       </list>
 
       <div class="empty-box" else>
-        <text class="empty-icon">◎</text>
-        <text class="empty-text">暂无节点数据</text>
-        <text class="empty-sub">点击上方「刷新」加载</text>
+        <text class="empty-icon">◈</text>
+        <text class="empty-text">暂无节点</text>
+        <text class="empty-sub">点击「↻ 刷新」拉取</text>
       </div>
     </div>
 
-    <!-- 选择策略组子界面 -->
+    <!-- 独立选择策略组界面（纯本地秒开，不拉大包防重启） -->
     <div class="view" else>
       <div class="picker-header">
-        <text class="back-btn" onclick="closeGroupPicker">‹ 返回</text>
-        <text class="picker-title">选择策略组</text>
+        <text class="back-pill" onclick="closeGroupPicker">‹ 返回</text>
+        <text class="picker-title">策略组</text>
       </div>
 
-      <div class="sync-row">
-        <text class="sync-btn" onclick="syncAllGroups">{{ syncing ? '同步中...' : '同步全部组' }}</text>
-      </div>
+      <text class="picker-sub">共 {{ groups.length }} 个组 · 点按切换</text>
 
       <list class="group-list">
         <list-item
@@ -74,7 +77,9 @@
             <text class="group-item-dot" if="{{ $item === currentGroupName }}">●</text>
             <text class="group-item-name">{{ $item }}</text>
           </div>
-          <text class="group-item-arrow">{{ $item === currentGroupName ? '当前' : '›' }}</text>
+          <text class="{{ $item === currentGroupName ? 'group-badge-now' : 'group-item-arrow' }}">
+            {{ $item === currentGroupName ? '当前' : '›' }}
+          </text>
         </list-item>
       </list>
     </div>
@@ -88,6 +93,30 @@ import { createFetchBridge } from '../../common/fetchBridge'
 
 const TEST_URL = 'http://www.gstatic.com/generate_204'
 
+// 内置全部 20 个常用策略组，避免 GET /proxies 大包撑爆手环内存导致卡死重启
+const DEFAULT_ALL_GROUPS = [
+  '🚀 节点选择',
+  '巴哈姆特',
+  'GLOBAL',
+  'YouTube',
+  'Netflix',
+  'Disney+',
+  'Telegram',
+  'GitHub',
+  'AI平台',
+  '哔哩哔哩',
+  'EMBY',
+  '苹果服务',
+  '微软服务',
+  '微软云盘',
+  '国外媒体',
+  '国内媒体',
+  '游戏平台',
+  '国内直连',
+  '漏网之鱼',
+  '谷歌 FCM'
+]
+
 export default {
   private: {
     bridge: null,
@@ -97,16 +126,25 @@ export default {
     currentSelected: '',
     currentNodes: [],
     testing: false,
-    syncing: false,
-    statusText: '正在连接网桥...',
+    statusText: '连接网桥中…',
     statusColor: '#94a3b8'
   },
 
   onInit() {
-    this.groups = cfg.groups && cfg.groups.length > 0 ? cfg.groups.slice() : ['🚀 节点选择', 'GLOBAL']
-    this.currentGroupName = this.groups[0]
+    // 合并 config.js 里的组和内置全部组（去重，保留用户自定义顺序优先）
+    const merged = []
+    const src = (cfg.groups && cfg.groups.length > 0 ? cfg.groups : []).concat(DEFAULT_ALL_GROUPS)
+    for (let i = 0; i < src.length; i++) {
+      const name = src[i]
+      if (name && merged.indexOf(name) < 0) {
+        merged.push(name)
+      }
+    }
+    this.groups = merged
+    this.currentGroupName = this.groups[0] || '🚀 节点选择'
     this.bridge = createFetchBridge((st) => {
-      this.setStatus(st, st.indexOf('失败') >= 0 || st.indexOf('异常') >= 0 || st.indexOf('未知') >= 0 ? '#f87171' : '#7dd3fc')
+      const isErr = st.indexOf('失败') >= 0 || st.indexOf('异常') >= 0 || st.indexOf('未知') >= 0
+      this.setStatus(st, isErr ? '#f87171' : '#7dd3fc')
     })
     setTimeout(() => {
       this.loadCurrentGroup()
@@ -154,51 +192,9 @@ export default {
     this.loadCurrentGroup()
   },
 
-  syncAllGroups() {
-    if (this.syncing) return
-    this.syncing = true
-    const url = this.baseUrl() + '/proxies'
-    this.bridge.fetch(url, {
-      method: 'GET',
-      headers: this.buildHeaders(),
-      timeout: 12000
-    }).then((res) => {
-      this.syncing = false
-      if (!res.ok) {
-        prompt.showToast({ message: '同步失败 ' + res.status })
-        return
-      }
-      const data = JSON.parse(res.body)
-      const proxies = data.proxies || {}
-      const found = []
-      for (const name in proxies) {
-        const p = proxies[name]
-        if (p && (p.type === 'Selector' || p.type === 'URLTest' || p.type === 'Fallback')) {
-          found.push(name)
-        }
-      }
-      if (found.length > 0) {
-        found.sort((a, b) => {
-          if (a.indexOf('节点选择') >= 0) return -1
-          if (b.indexOf('节点选择') >= 0) return 1
-          if (a === 'GLOBAL') return -1
-          if (b === 'GLOBAL') return 1
-          return a.localeCompare(b)
-        })
-        this.groups = found
-        prompt.showToast({ message: '已同步 ' + found.length + ' 组' })
-      } else {
-        prompt.showToast({ message: '未找到策略组' })
-      }
-    }).catch((err) => {
-      this.syncing = false
-      prompt.showToast({ message: err.message || '同步超时' })
-    })
-  },
-
   loadCurrentGroup() {
     const g = this.currentGroupName
-    this.setStatus('加载节点中...', '#38bdf8')
+    this.setStatus('加载中…', '#38bdf8')
     const url = this.baseUrl() + '/proxies/' + encodeURIComponent(g)
     this.bridge.fetch(url, {
       method: 'GET',
@@ -217,7 +213,7 @@ export default {
         list.push({ name: all[i], delay: 0 })
       }
       this.currentNodes = list
-      this.setStatus('共 ' + list.length + ' 个节点', '#4ade80')
+      this.setStatus('已就绪', '#4ade80')
     }).catch((err) => {
       this.setStatus(err.message || '加载失败', '#f87171')
     })
@@ -226,7 +222,7 @@ export default {
   selectNode(name) {
     if (name === this.currentSelected) return
     const g = this.currentGroupName
-    this.setStatus('切换中...', '#38bdf8')
+    this.setStatus('切换中…', '#38bdf8')
     const url = this.baseUrl() + '/proxies/' + encodeURIComponent(g)
     this.bridge.fetch(url, {
       method: 'PUT',
@@ -237,9 +233,9 @@ export default {
       if (res.ok || res.status === 204) {
         this.currentSelected = name
         prompt.showToast({ message: '已切换' })
-        this.setStatus('已切换节点', '#4ade80')
+        this.setStatus('已切换', '#4ade80')
       } else {
-        this.setStatus('切换失败 ' + res.status, '#f87171')
+        this.setStatus('失败 ' + res.status, '#f87171')
         prompt.showToast({ message: this.statusText })
       }
     }).catch((err) => {
@@ -251,7 +247,7 @@ export default {
     if (this.testing) return
     const g = this.currentGroupName
     this.testing = true
-    this.setStatus('正在整组测速...', '#fbbf24')
+    this.setStatus('测速中…', '#fbbf24')
     const url = this.baseUrl() + '/group/' + encodeURIComponent(g) +
       '/delay?url=' + encodeURIComponent(TEST_URL) + '&timeout=5000'
     this.bridge.fetch(url, {
@@ -278,7 +274,7 @@ export default {
       })
       this.currentNodes = updated
       prompt.showToast({ message: '测速完成' })
-      this.setStatus('已按延迟排序', '#4ade80')
+      this.setStatus('已排序', '#4ade80')
     }).catch((err) => {
       this.testing = false
       this.setStatus(err.message || '测速超时', '#f87171')
@@ -306,22 +302,22 @@ export default {
   flex-direction: column;
   width: 212px;
   height: 520px;
-  padding-top: 28px;
+  padding-top: 30px;
   padding-left: 8px;
   padding-right: 8px;
-  padding-bottom: 12px;
+  padding-bottom: 14px;
 }
 
 /* 顶部策略组卡片 */
 .group-card {
   flex-direction: column;
   width: 196px;
-  background-color: #141b27;
+  background-color: #111827;
   border-width: 1px;
-  border-color: #26354d;
-  border-radius: 18px;
-  padding-top: 8px;
-  padding-bottom: 8px;
+  border-color: #2563eb;
+  border-radius: 20px;
+  padding-top: 9px;
+  padding-bottom: 9px;
   padding-left: 12px;
   padding-right: 12px;
 }
@@ -334,17 +330,25 @@ export default {
 
 .group-badge {
   color: #64748b;
-  font-size: 11px;
+  font-size: 9px;
+  font-weight: bold;
+  letter-spacing: 1px;
 }
 
-.group-switch {
+.group-switch-pill {
+  background-color: #1e293b;
+  border-radius: 10px;
+  padding-left: 7px;
+  padding-right: 7px;
+  padding-top: 2px;
+  padding-bottom: 2px;
   color: #60a5fa;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: bold;
 }
 
 .group-title {
-  margin-top: 2px;
+  margin-top: 4px;
   color: #f8fafc;
   font-size: 16px;
   font-weight: bold;
@@ -355,7 +359,7 @@ export default {
 .group-now-row {
   flex-direction: row;
   align-items: center;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
 .now-dot {
@@ -366,17 +370,17 @@ export default {
 
 .now-text {
   flex: 1;
-  color: #94a3b8;
+  color: #cbd5e1;
   font-size: 11px;
   lines: 1;
   text-overflow: ellipsis;
 }
 
-/* 操作按钮 */
+/* 操作栏 */
 .actions {
   flex-direction: row;
   justify-content: space-between;
-  margin-top: 8px;
+  margin-top: 9px;
   height: 38px;
 }
 
@@ -384,12 +388,12 @@ export default {
   width: 94px;
   height: 38px;
   text-align: center;
-  border-radius: 18px;
-  background-color: #18202c;
+  border-radius: 19px;
+  background-color: #161d29;
   border-width: 1px;
-  border-color: #2a3446;
+  border-color: #283347;
   color: #e2e8f0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: bold;
 }
 
@@ -400,16 +404,30 @@ export default {
 }
 
 .busy {
-  background-color: #1e40af;
+  background-color: #1e3a8a;
   border-color: #2563eb;
 }
 
-.status-text {
-  margin-top: 6px;
+/* 状态条 */
+.stats-bar {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
   margin-bottom: 6px;
-  height: 18px;
-  text-align: center;
+  padding-left: 6px;
+  padding-right: 6px;
+  height: 16px;
+}
+
+.stats-left {
+  color: #64748b;
   font-size: 11px;
+}
+
+.stats-right {
+  font-size: 11px;
+  font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
 }
@@ -424,18 +442,18 @@ export default {
   flex-direction: column;
   justify-content: center;
   width: 196px;
-  height: 62px;
-  background-color: #12161e;
+  height: 66px;
+  background-color: #11161f;
   border-width: 1px;
-  border-color: #1f2633;
-  border-radius: 16px;
-  margin-bottom: 6px;
+  border-color: #1e293b;
+  border-radius: 18px;
+  margin-bottom: 7px;
   padding-left: 12px;
   padding-right: 12px;
 }
 
 .active {
-  background-color: #0e223d;
+  background-color: #0d2447;
   border-width: 1px;
   border-color: #3b82f6;
 }
@@ -464,12 +482,17 @@ export default {
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  margin-top: 4px;
+  margin-top: 5px;
 }
 
 .node-tag {
-  color: #64748b;
+  color: #475569;
   font-size: 10px;
+}
+
+.tag-active {
+  color: #60a5fa;
+  font-weight: bold;
 }
 
 .node-delay {
@@ -487,20 +510,20 @@ export default {
 
 .empty-icon {
   color: #334155;
-  font-size: 28px;
+  font-size: 30px;
 }
 
 .empty-text {
   margin-top: 8px;
-  color: #cbd5e1;
+  color: #e2e8f0;
   font-size: 14px;
+  font-weight: bold;
 }
 
 .empty-sub {
   margin-top: 4px;
   color: #64748b;
   font-size: 11px;
-  text-align: center;
 }
 
 /* 策略组选择界面 */
@@ -509,13 +532,19 @@ export default {
   justify-content: space-between;
   align-items: center;
   height: 36px;
-  padding-left: 4px;
-  padding-right: 4px;
 }
 
-.back-btn {
+.back-pill {
+  background-color: #161d29;
+  border-width: 1px;
+  border-color: #283347;
+  border-radius: 16px;
+  padding-left: 11px;
+  padding-right: 12px;
+  height: 30px;
+  text-align: center;
   color: #60a5fa;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: bold;
 }
 
@@ -523,26 +552,15 @@ export default {
   color: #f8fafc;
   font-size: 15px;
   font-weight: bold;
+  margin-right: 4px;
 }
 
-.sync-row {
-  flex-direction: row;
-  justify-content: center;
+.picker-sub {
   margin-top: 6px;
   margin-bottom: 8px;
-}
-
-.sync-btn {
-  width: 196px;
-  height: 34px;
   text-align: center;
-  border-radius: 17px;
-  background-color: #18202c;
-  border-width: 1px;
-  border-color: #2a3446;
-  color: #93c5fd;
-  font-size: 12px;
-  font-weight: bold;
+  color: #64748b;
+  font-size: 11px;
 }
 
 .group-list {
@@ -555,18 +573,18 @@ export default {
   justify-content: space-between;
   align-items: center;
   width: 196px;
-  height: 52px;
-  background-color: #12161e;
+  height: 54px;
+  background-color: #11161f;
   border-width: 1px;
-  border-color: #1f2633;
-  border-radius: 16px;
-  margin-bottom: 6px;
+  border-color: #1e293b;
+  border-radius: 18px;
+  margin-bottom: 7px;
   padding-left: 12px;
   padding-right: 12px;
 }
 
 .group-active {
-  background-color: #0e223d;
+  background-color: #0d2447;
   border-color: #3b82f6;
 }
 
@@ -591,9 +609,22 @@ export default {
   text-overflow: ellipsis;
 }
 
+.group-badge-now {
+  background-color: #1d4ed8;
+  border-radius: 10px;
+  padding-left: 6px;
+  padding-right: 6px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: bold;
+  margin-left: 6px;
+}
+
 .group-item-arrow {
   color: #60a5fa;
-  font-size: 12px;
+  font-size: 16px;
   margin-left: 6px;
 }
 </style>
