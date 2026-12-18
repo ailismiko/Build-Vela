@@ -9,7 +9,7 @@
 
     <!-- 操作栏：刷新 / 整组测速 -->
     <div class="actions">
-      <text class="action-btn" onclick="refreshCurrentGroup">刷新</text>
+      <text class="action-btn" onclick="loadCurrentGroup">刷新</text>
       <text class="action-btn primary" onclick="testGroupDelay">{{ testing ? '测速中' : '测速' }}</text>
     </div>
 
@@ -35,178 +35,162 @@
     </list>
 
     <div class="empty-box" else>
-      <text class="empty-text">暂无节点数据</text>
-      <text class="empty-sub">请在手机端点击“连接手环”</text>
+      <text class="empty-text">点击“刷新”加载</text>
+      <text class="empty-sub">请先在 AstroBox\n启用网桥监听 OpenClash</text>
     </div>
   </div>
 </template>
 
 <script>
-import interconnect from '@system.interconnect'
 import prompt from '@system.prompt'
+import cfg from '../../common/config'
+import { createFetchBridge } from '../../common/fetchBridge'
+
+const TEST_URL = 'http://www.gstatic.com/generate_204'
 
 export default {
   private: {
-    conn: null,
+    bridge: null,
     groups: [],
     groupIndex: 0,
-    currentGroupName: '节点选择',
+    currentGroupName: '🚀 节点选择',
     currentSelected: '',
     currentNodes: [],
     testing: false,
-    statusText: '正在连接手机...'
+    statusText: '正在连接网桥...'
   },
 
   onInit() {
-    this.initInterconnect()
+    this.groups = cfg.groups && cfg.groups.length > 0 ? cfg.groups : ['🚀 节点选择', 'GLOBAL']
+    this.currentGroupName = this.groups[0]
+    this.bridge = createFetchBridge((st) => {
+      this.statusText = st
+    })
+    setTimeout(() => {
+      this.loadCurrentGroup()
+    }, 600)
   },
 
-  initInterconnect() {
-    this.conn = interconnect.instance()
-
-    this.conn.onmessage = (data) => {
-      try {
-        const msg = JSON.parse(data.data)
-        this.handleMessage(msg)
-      } catch (e) {
-        this.statusText = '数据解析失败'
+  buildHeaders(extra) {
+    const h = { Accept: 'application/json' }
+    if (cfg.secret) {
+      h['Authorization'] = 'Bearer ' + cfg.secret
+    }
+    if (extra) {
+      for (const k in extra) {
+        h[k] = extra[k]
       }
     }
-
-    this.conn.onopen = () => {
-      this.statusText = '已连接，加载策略组...'
-      this.loadGroupsAndDefaultNodes()
-    }
-
-    this.conn.onclose = () => {
-      this.statusText = '连接已断开'
-      this.testing = false
-    }
-
-    this.conn.onerror = () => {
-      this.statusText = '通信异常'
-      this.testing = false
-    }
-
-    this.loadGroupsAndDefaultNodes()
+    return h
   },
 
-  loadGroupsAndDefaultNodes() {
-    this.sendCmd({ cmd: 'groups' })
+  baseUrl() {
+    return (cfg.baseUrl || 'http://192.168.1.156:9090').replace(/\/+$/, '')
   },
 
-  requestGroupNodes(groupName) {
-    this.statusText = '加载节点中...'
-    this.sendCmd({ cmd: 'nodes', group: groupName })
-  },
-
-  handleMessage(msg) {
-    if (msg.type === 'groups') {
-      this.groups = msg.groups || []
-      if (this.groups.length === 0) {
-        this.statusText = '无策略组'
+  loadCurrentGroup() {
+    const g = this.currentGroupName
+    this.statusText = '加载中...'
+    const url = this.baseUrl() + '/proxies/' + encodeURIComponent(g)
+    this.bridge.fetch(url, {
+      method: 'GET',
+      headers: this.buildHeaders(),
+      timeout: 8000
+    }).then((res) => {
+      if (!res.ok) {
+        this.statusText = 'HTTP ' + res.status
         return
       }
-      // 默认选中包含“节点选择”的组
-      let targetIdx = 0
-      for (let i = 0; i < this.groups.length; i++) {
-        if (this.groups[i].name && this.groups[i].name.indexOf('节点选择') !== -1) {
-          targetIdx = i
-          break
-        }
+      const obj = JSON.parse(res.body)
+      this.currentSelected = obj.now || ''
+      const all = obj.all || []
+      const list = []
+      for (let i = 0; i < all.length; i++) {
+        list.push({ name: all[i], delay: 0 })
       }
-      this.groupIndex = targetIdx
-      this.currentGroupName = this.groups[this.groupIndex].name
-      this.currentSelected = this.groups[this.groupIndex].now || ''
-      this.requestGroupNodes(this.currentGroupName)
-    } else if (msg.type === 'nodes') {
-      this.testing = false
-      this.currentGroupName = msg.group || this.currentGroupName
-      this.currentSelected = msg.now || ''
-      this.currentNodes = msg.nodes || []
-      this.statusText = '共 ' + this.currentNodes.length + ' 个节点'
-    } else if (msg.type === 'switch_ok') {
-      if (msg.group === this.currentGroupName) {
-        this.currentSelected = msg.name
-      }
-      prompt.showToast({ message: '已切换节点' })
-      this.statusText = '已切换: ' + msg.name
-    } else if (msg.type === 'delay_result') {
-      this.testing = false
-      const delays = msg.delays || {}
-      const updated = []
-      for (let i = 0; i < this.currentNodes.length; i++) {
-        const item = this.currentNodes[i]
-        updated.push({
-          name: item.name,
-          delay: delays[item.name] !== undefined ? delays[item.name] : 0
-        })
-      }
-      this.currentNodes = updated
-      prompt.showToast({ message: '测速完成' })
-      this.statusText = '测速完成'
-    } else if (msg.type === 'error') {
-      this.testing = false
-      this.statusText = msg.message || '请求失败'
-      prompt.showToast({ message: this.statusText })
-    }
-  },
-
-  sendCmd(payload) {
-    if (!this.conn) return
-    this.conn.send({
-      data: JSON.stringify(payload),
-      fail: () => {
-        this.testing = false
-        this.statusText = '发送失败，请检查手机端'
-      }
+      this.currentNodes = list
+      this.statusText = '共 ' + list.length + ' 节点'
+    }).catch((err) => {
+      this.statusText = err.message || '加载失败'
     })
   },
 
-  refreshCurrentGroup() {
-    if (this.groups.length === 0) {
-      this.loadGroupsAndDefaultNodes()
-    } else {
-      this.requestGroupNodes(this.currentGroupName)
-    }
+  selectNode(name) {
+    if (name === this.currentSelected) return
+    const g = this.currentGroupName
+    this.statusText = '切换中...'
+    const url = this.baseUrl() + '/proxies/' + encodeURIComponent(g)
+    this.bridge.fetch(url, {
+      method: 'PUT',
+      headers: this.buildHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ name: name }),
+      timeout: 8000
+    }).then((res) => {
+      if (res.ok || res.status === 204) {
+        this.currentSelected = name
+        prompt.showToast({ message: '已切换' })
+        this.statusText = '当前: ' + name
+      } else {
+        this.statusText = '切换失败 ' + res.status
+        prompt.showToast({ message: this.statusText })
+      }
+    }).catch((err) => {
+      this.statusText = err.message || '切换异常'
+    })
+  },
+
+  testGroupDelay() {
+    if (this.testing) return
+    const g = this.currentGroupName
+    this.testing = true
+    this.statusText = '整组测速中...'
+    const url = this.baseUrl() + '/group/' + encodeURIComponent(g) +
+      '/delay?url=' + encodeURIComponent(TEST_URL) + '&timeout=5000'
+    this.bridge.fetch(url, {
+      method: 'GET',
+      headers: this.buildHeaders(),
+      timeout: 12000
+    }).then((res) => {
+      this.testing = false
+      if (!res.ok) {
+        this.statusText = '测速失败 ' + res.status
+        return
+      }
+      const delays = JSON.parse(res.body)
+      const updated = []
+      for (let i = 0; i < this.currentNodes.length; i++) {
+        const item = this.currentNodes[i]
+        const d = delays[item.name] !== undefined ? delays[item.name] : 0
+        updated.push({ name: item.name, delay: d })
+      }
+      updated.sort((a, b) => {
+        const da = a.delay > 0 ? a.delay : 999999
+        const db = b.delay > 0 ? b.delay : 999999
+        return da - db
+      })
+      this.currentNodes = updated
+      prompt.showToast({ message: '测速完成' })
+      this.statusText = '已按延迟排序'
+    }).catch((err) => {
+      this.testing = false
+      this.statusText = err.message || '测速超时'
+    })
   },
 
   prevGroup() {
     if (this.groups.length <= 1) return
     this.groupIndex = (this.groupIndex - 1 + this.groups.length) % this.groups.length
-    this.currentGroupName = this.groups[this.groupIndex].name
-    this.currentSelected = this.groups[this.groupIndex].now || ''
+    this.currentGroupName = this.groups[this.groupIndex]
     this.currentNodes = []
-    this.requestGroupNodes(this.currentGroupName)
+    this.loadCurrentGroup()
   },
 
   nextGroup() {
     if (this.groups.length <= 1) return
     this.groupIndex = (this.groupIndex + 1) % this.groups.length
-    this.currentGroupName = this.groups[this.groupIndex].name
-    this.currentSelected = this.groups[this.groupIndex].now || ''
+    this.currentGroupName = this.groups[this.groupIndex]
     this.currentNodes = []
-    this.requestGroupNodes(this.currentGroupName)
-  },
-
-  selectNode(name) {
-    if (name === this.currentSelected) return
-    this.statusText = '切换中...'
-    this.sendCmd({
-      cmd: 'switch',
-      group: this.currentGroupName,
-      name: name
-    })
-  },
-
-  testGroupDelay() {
-    if (this.testing || !this.currentGroupName) return
-    this.testing = true
-    this.statusText = '正在整组测速...'
-    this.sendCmd({
-      cmd: 'delay',
-      group: this.currentGroupName
-    })
+    this.loadCurrentGroup()
   },
 
   getDelayColor(delay) {
