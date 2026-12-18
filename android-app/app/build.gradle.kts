@@ -11,13 +11,27 @@ android {
         applicationId = "com.example.openclashband"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.2.0"
+    }
+
+    signingConfigs {
+        create("unified") {
+            storeFile = file("../../sign/release/unified.p12")
+            storeType = "PKCS12"
+            storePassword = "123456"
+            keyAlias = "openclashband"
+            keyPassword = "123456"
+        }
     }
 
     buildTypes {
-        release {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("unified")
+        }
+        getByName("release") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("unified")
         }
     }
 
@@ -32,6 +46,5 @@ android {
 }
 
 dependencies {
-    // 放入小米穿戴 Interconnect SDK 的 .aar 到 android-app/app/libs/ 后会自动参与编译
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 }

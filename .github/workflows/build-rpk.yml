@@ -22,9 +22,9 @@ jobs:
         working-directory: band-vela-quickapp
         run: npm install
 
-      - name: Build RPK
+      - name: Build Signed RPK
         working-directory: band-vela-quickapp
-        run: npm run build
+        run: npm run release
 
       - name: Upload RPK artifact
         uses: actions/upload-artifact@v4
