@@ -1,0 +1,2 @@
+将小米 IoT 开发者平台获取的 Interconnect Android SDK (.aar，例如 xms-wearable-lib-*.aar)
+放到本目录 (android-app/app/libs/) 下，然后提交推送到 GitHub 即可自动打包进 APK。
