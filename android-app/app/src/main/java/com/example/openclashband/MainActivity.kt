@@ -93,8 +93,7 @@ class MainActivity : Activity() {
         }
 
         logView = TextView(this).apply {
-            text = "等待测试连接...
-提示：确保手机与 iStoreOS 在同一局域网下。"
+            text = "等待测试连接...\n提示：确保手机与 iStoreOS 在同一局域网下。"
             textSize = 13f
             setTextColor(Color.parseColor("#C9D1D9"))
             setBackgroundColor(Color.parseColor("#161B22"))
