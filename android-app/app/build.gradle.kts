@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.openclashband"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.2.0"
+        versionCode = 3
+        versionName = "1.2.1"
     }
 
     signingConfigs {
@@ -22,6 +22,8 @@ android {
             storePassword = "123456"
             keyAlias = "openclashband"
             keyPassword = "123456"
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 
