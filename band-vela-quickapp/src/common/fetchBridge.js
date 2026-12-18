@@ -3,7 +3,7 @@ import interconnect from '@system.interconnect'
 /**
  * 适配 AstroBox 官方「网桥 FetchBridge」(AstroBox-NG-Plugin-MiWear-InterconnectFetch)
  * 支持：__hs__ 双向握手、v1 单帧响应、v3 分片响应与累计 fetch-ack 流控
- * v1.3.1：显示 interconnect 发送失败的精确 code，并在连接就绪后再握手
+ * v1.3.2：修复 Vela interconnect.send data 必须为 Object（解决 202: invalid args）
  */
 export function createFetchBridge(onStatus) {
   const conn = interconnect.instance()
@@ -17,7 +17,7 @@ export function createFetchBridge(onStatus) {
   function sendJson(obj, onFail) {
     try {
       conn.send({
-        data: JSON.stringify(obj),
+        data: obj,
         success: () => {},
         fail: (data, code) => {
           const msg = `发送失败(${code !== undefined ? code : '?'})${data ? ': ' + data : ''}`
@@ -73,7 +73,8 @@ export function createFetchBridge(onStatus) {
   function handleMessage(raw) {
     let msg
     try {
-      msg = typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(raw.data)
+      const payload = typeof raw === 'string' ? raw : (raw && raw.data !== undefined ? raw.data : raw)
+      msg = typeof payload === 'string' ? JSON.parse(payload) : payload
     } catch (e) {
       return
     }
