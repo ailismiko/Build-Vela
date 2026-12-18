@@ -1,0 +1,12 @@
+{
+  "name": "openclash-band11",
+  "version": "1.0.0",
+  "description": "OpenClash node viewer, switcher and latency tester for Xiaomi Smart Band 11 NFC",
+  "scripts": {
+    "build": "aiot build",
+    "release": "aiot release"
+  },
+  "devDependencies": {
+    "aiot-toolkit": "latest"
+  }
+}

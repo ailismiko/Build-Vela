@@ -1,0 +1,352 @@
+<template>
+  <div class="page">
+    <!-- 顶部状态与策略组切换 -->
+    <div class="header">
+      <text class="arrow" onclick="prevGroup">&lt;</text>
+      <text class="group-title">{{ currentGroupName }}</text>
+      <text class="arrow" onclick="nextGroup">&gt;</text>
+    </div>
+
+    <!-- 操作栏：刷新 / 整组测速 -->
+    <div class="actions">
+      <text class="action-btn" onclick="refreshAll">刷新</text>
+      <text class="action-btn primary" onclick="testGroupDelay">{{ testing ? '测速中' : '测速' }}</text>
+    </div>
+
+    <!-- 状态提示 -->
+    <text class="status-text">{{ statusText }}</text>
+
+    <!-- 节点列表 -->
+    <list class="node-list" if="{{ currentNodes.length > 0 }}">
+      <list-item
+        for="{{ currentNodes }}"
+        type="node"
+        class="{{ $item.name === currentSelected ? 'node-item active' : 'node-item' }}"
+        onclick="selectNode($item.name)"
+      >
+        <div class="node-left">
+          <text class="node-dot" if="{{ $item.name === currentSelected }}">●</text>
+          <text class="node-name">{{ $item.name }}</text>
+        </div>
+        <text class="node-delay" style="color: {{ getDelayColor($item.delay) }};">
+          {{ $item.delay > 0 ? $item.delay + 'ms' : '--' }}
+        </text>
+      </list-item>
+    </list>
+
+    <div class="empty-box" else>
+      <text class="empty-text">暂无节点数据</text>
+      <text class="empty-sub">请确保手机端中转 App 已连接</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import interconnect from '@system.interconnect'
+import prompt from '@system.prompt'
+
+export default {
+  private: {
+    conn: null,
+    groups: [],
+    groupIndex: 0,
+    currentGroupName: '未加载',
+    currentSelected: '',
+    currentNodes: [],
+    testing: false,
+    statusText: '正在连接手机...'
+  },
+
+  onInit() {
+    this.initInterconnect()
+  },
+
+  initInterconnect() {
+    this.conn = interconnect.instance()
+
+    this.conn.onmessage = (data) => {
+      try {
+        const msg = JSON.parse(data.data)
+        this.handleMessage(msg)
+      } catch (e) {
+        this.statusText = '数据解析失败'
+      }
+    }
+
+    this.conn.onopen = () => {
+      this.statusText = '已连接，加载中...'
+      this.refreshAll()
+    }
+
+    this.conn.onclose = () => {
+      this.statusText = '连接已断开'
+      this.testing = false
+    }
+
+    this.conn.onerror = () => {
+      this.statusText = '通信异常'
+      this.testing = false
+    }
+
+    // 初始化后尝试主动拉取一次
+    this.refreshAll()
+  },
+
+  handleMessage(msg) {
+    if (msg.type === 'proxies') {
+      this.groups = msg.groups || []
+      if (this.groupIndex >= this.groups.length) {
+        this.groupIndex = 0
+      }
+      this.applyCurrentGroup()
+      this.testing = false
+      this.statusText = '共 ' + this.currentNodes.length + ' 个节点'
+    } else if (msg.type === 'switch_ok') {
+      if (msg.group === this.currentGroupName) {
+        this.currentSelected = msg.name
+      }
+      for (let i = 0; i < this.groups.length; i++) {
+        if (this.groups[i].name === msg.group) {
+          this.groups[i].now = msg.name
+        }
+      }
+      prompt.showToast({ message: '已切换节点' })
+      this.statusText = '已切换: ' + msg.name
+    } else if (msg.type === 'delay_result') {
+      this.testing = false
+      const delays = msg.delays || {}
+      for (let i = 0; i < this.groups.length; i++) {
+        if (this.groups[i].name === msg.group) {
+          const list = this.groups[i].nodes || []
+          for (let j = 0; j < list.length; j++) {
+            const n = list[j].name
+            if (delays[n] !== undefined) {
+              list[j].delay = delays[n]
+            } else {
+              list[j].delay = 0
+            }
+          }
+        }
+      }
+      this.applyCurrentGroup()
+      prompt.showToast({ message: '测速完成' })
+      this.statusText = '测速完成'
+    } else if (msg.type === 'error') {
+      this.testing = false
+      this.statusText = msg.message || '请求失败'
+      prompt.showToast({ message: this.statusText })
+    }
+  },
+
+  applyCurrentGroup() {
+    if (!this.groups || this.groups.length === 0) {
+      this.currentGroupName = '无策略组'
+      this.currentSelected = ''
+      this.currentNodes = []
+      return
+    }
+    const g = this.groups[this.groupIndex]
+    this.currentGroupName = g.name
+    this.currentSelected = g.now || ''
+    this.currentNodes = g.nodes || []
+  },
+
+  sendCmd(payload) {
+    if (!this.conn) return
+    this.conn.send({
+      data: JSON.stringify(payload),
+      fail: () => {
+        this.testing = false
+        this.statusText = '发送失败，请检查手机端'
+      }
+    })
+  },
+
+  refreshAll() {
+    this.statusText = '刷新节点中...'
+    this.sendCmd({ cmd: 'list' })
+  },
+
+  prevGroup() {
+    if (this.groups.length <= 1) return
+    this.groupIndex = (this.groupIndex - 1 + this.groups.length) % this.groups.length
+    this.applyCurrentGroup()
+  },
+
+  nextGroup() {
+    if (this.groups.length <= 1) return
+    this.groupIndex = (this.groupIndex + 1) % this.groups.length
+    this.applyCurrentGroup()
+  },
+
+  selectNode(name) {
+    if (name === this.currentSelected) return
+    this.statusText = '切换中...'
+    this.sendCmd({
+      cmd: 'switch',
+      group: this.currentGroupName,
+      name: name
+    })
+  },
+
+  testGroupDelay() {
+    if (this.testing || this.groups.length === 0) return
+    this.testing = true
+    this.statusText = '正在整组测速...'
+    this.sendCmd({
+      cmd: 'delay',
+      group: this.currentGroupName
+    })
+  },
+
+  getDelayColor(delay) {
+    if (!delay || delay <= 0) return '#8b949e'
+    if (delay < 150) return '#3fb950'
+    if (delay < 300) return '#d29922'
+    return '#f85149'
+  }
+}
+</script>
+
+<style>
+.page {
+  flex-direction: column;
+  width: 212px;
+  height: 520px;
+  background-color: #0d1117;
+  padding-top: 24px;
+  padding-left: 8px;
+  padding-right: 8px;
+  padding-bottom: 18px;
+}
+
+.header {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  height: 44px;
+  background-color: #161b22;
+  border-radius: 12px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.arrow {
+  width: 28px;
+  height: 36px;
+  text-align: center;
+  color: #58a6ff;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.group-title {
+  flex: 1;
+  text-align: center;
+  color: #f0f6fc;
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 8px;
+  height: 38px;
+}
+
+.action-btn {
+  width: 94px;
+  height: 38px;
+  text-align: center;
+  border-radius: 10px;
+  background-color: #21262d;
+  color: #c9d1d9;
+  font-size: 15px;
+}
+
+.primary {
+  background-color: #1f6feb;
+  color: #ffffff;
+}
+
+.status-text {
+  margin-top: 6px;
+  margin-bottom: 6px;
+  height: 20px;
+  text-align: center;
+  color: #8b949e;
+  font-size: 12px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.node-list {
+  flex: 1;
+  flex-direction: column;
+}
+
+.node-item {
+  flex-direction: column;
+  justify-content: center;
+  width: 196px;
+  height: 62px;
+  background-color: #161b22;
+  border-radius: 12px;
+  margin-bottom: 6px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.active {
+  background-color: #172a45;
+  border-width: 1px;
+  border-color: #388bfd;
+}
+
+.node-left {
+  flex-direction: row;
+  align-items: center;
+}
+
+.node-dot {
+  color: #3fb950;
+  font-size: 12px;
+  margin-right: 4px;
+}
+
+.node-name {
+  flex: 1;
+  color: #f0f6fc;
+  font-size: 14px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.node-delay {
+  margin-top: 2px;
+  font-size: 12px;
+  text-align: right;
+}
+
+.empty-box {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.empty-text {
+  color: #c9d1d9;
+  font-size: 15px;
+}
+
+.empty-sub {
+  margin-top: 6px;
+  color: #8b949e;
+  font-size: 12px;
+  text-align: center;
+}
+</style>

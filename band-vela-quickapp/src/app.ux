@@ -1,0 +1,10 @@
+<script>
+export default {
+  onCreate() {
+    console.log('OpenClash Band11 QuickApp started')
+  },
+  onDestroy() {
+    console.log('OpenClash Band11 QuickApp destroyed')
+  }
+}
+</script>
