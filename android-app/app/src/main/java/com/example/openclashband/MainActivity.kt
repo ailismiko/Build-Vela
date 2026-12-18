@@ -283,7 +283,7 @@ class MainActivity : Activity() {
         val nodeId = connectedNodeId
         if (listenerRegistered && !nodeId.isNullOrBlank()) {
             try {
-                Wearable.getMessageApi(this).removeListener(nodeId, messageListener)
+                Wearable.getMessageApi(this).removeListener(nodeId)
             } catch (_: Exception) {
             }
         }
