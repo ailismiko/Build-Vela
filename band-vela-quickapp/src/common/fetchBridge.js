@@ -3,19 +3,33 @@ import interconnect from '@system.interconnect'
 /**
  * 适配 AstroBox 官方「网桥 FetchBridge」(AstroBox-NG-Plugin-MiWear-InterconnectFetch)
  * 支持：__hs__ 双向握手、v1 单帧响应、v3 分片响应与累计 fetch-ack 流控
+ * v1.3.1：显示 interconnect 发送失败的精确 code，并在连接就绪后再握手
  */
 export function createFetchBridge(onStatus) {
   const conn = interconnect.instance()
   let reqCounter = 1
   const pending = {} // id -> { resolve, reject, timer, status, ok, total, chunks, ackedUpto }
 
-  function sendJson(obj) {
-    conn.send({
-      data: JSON.stringify(obj),
-      fail: () => {
-        if (onStatus) onStatus('网桥发送失败')
-      }
-    })
+  function setStatus(s) {
+    if (onStatus) onStatus(s)
+  }
+
+  function sendJson(obj, onFail) {
+    try {
+      conn.send({
+        data: JSON.stringify(obj),
+        success: () => {},
+        fail: (data, code) => {
+          const msg = `发送失败(${code !== undefined ? code : '?'})${data ? ': ' + data : ''}`
+          setStatus(msg)
+          if (onFail) onFail(new Error(msg))
+        }
+      })
+    } catch (e) {
+      const msg = '发送异常: ' + (e && e.message ? e.message : String(e))
+      setStatus(msg)
+      if (onFail) onFail(new Error(msg))
+    }
   }
 
   function sendHandshake(count) {
@@ -71,7 +85,7 @@ export function createFetchBridge(onStatus) {
       if (c < 2) {
         sendHandshake(c + 1)
       }
-      if (onStatus) onStatus('网桥已握手')
+      setStatus('网桥已握手')
       return
     }
 
@@ -88,7 +102,6 @@ export function createFetchBridge(onStatus) {
         : (typeof msg.totalChunks === 'number' ? msg.totalChunks : 0)
 
       if (total > 0 && msg.body === undefined && msg.data === undefined) {
-        // v3 分片响应头，等待后续 fetch-chunk
         entry.status = status
         entry.ok = ok
         entry.total = total
@@ -97,7 +110,6 @@ export function createFetchBridge(onStatus) {
         return
       }
 
-      // v1 单帧直接返回
       entry.status = status
       entry.ok = ok
       const bodyText = msg.body !== undefined ? msg.body : (msg.data !== undefined ? msg.data : '')
@@ -132,18 +144,35 @@ export function createFetchBridge(onStatus) {
 
   conn.onmessage = (evt) => handleMessage(evt)
   conn.onopen = () => {
-    if (onStatus) onStatus('已连接，正在握手...')
+    setStatus('已连接，正在握手...')
     sendHandshake(0)
   }
   conn.onclose = () => {
-    if (onStatus) onStatus('网桥连接已断开')
+    setStatus('网桥连接已断开')
   }
-  conn.onerror = () => {
-    if (onStatus) onStatus('网桥连接异常')
+  conn.onerror = (err) => {
+    const code = err && err.code !== undefined ? err.code : ''
+    setStatus('网桥连接异常' + (code !== '' ? '(' + code + ')' : ''))
   }
 
-  // 启动即主动发一次握手
-  sendHandshake(0)
+  // 检查当前连接状态，就绪后再握手，避免刚启动就报发送失败
+  if (typeof conn.getReadyState === 'function') {
+    conn.getReadyState({
+      success: (res) => {
+        if (res && res.status === 1) {
+          setStatus('网桥已就绪，握手中...')
+          sendHandshake(0)
+        } else {
+          setStatus('等待网桥连接(' + (res ? res.status : '?') + ')')
+        }
+      },
+      fail: (data, code) => {
+        setStatus('状态未知(' + code + ')')
+      }
+    })
+  } else {
+    setTimeout(() => sendHandshake(0), 500)
+  }
 
   return {
     fetch(url, options) {
@@ -182,6 +211,12 @@ export function createFetchBridge(onStatus) {
             fixedChunks: true,
             followRedirects: true
           }
+        }, (err) => {
+          if (pending[id]) {
+            clearTimeout(pending[id].timer)
+            delete pending[id]
+          }
+          reject(err)
         })
       })
     },
