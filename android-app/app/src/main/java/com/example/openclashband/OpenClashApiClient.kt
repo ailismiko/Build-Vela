@@ -11,7 +11,7 @@ import java.net.URLEncoder
 
 /**
  * 直连 iStoreOS OpenClash (Mihomo / Clash) External Controller REST API
- * 默认地址：http://192.168.1.156:9090
+ * 已针对小米手环蓝牙 interconnect 做按组懒加载优化，避免 1400+ 节点一次性超包。
  */
 class OpenClashApiClient(
     private val baseUrl: String = "http://192.168.1.156:9090",
@@ -40,63 +40,102 @@ class OpenClashApiClient(
     private fun encodeSegment(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-    /**
-     * 拉取并精简策略组和节点列表，减少蓝牙传输体积
-     */
-    fun fetchCompactProxiesJson(): String {
-        val conn = openConnection("/proxies", "GET")
-        try {
-            val code = conn.responseCode
-            val body = readBody(conn)
-            if (code !in 200..299) {
-                return JSONObject().put("type", "error").put("message", "HTTP $code").toString()
-            }
-            val root = JSONObject(body).getJSONObject("proxies")
-            val groupsArray = JSONArray()
-            val keys = root.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val obj = root.optJSONObject(key) ?: continue
-                val type = obj.optString("type")
-                if (type !in allowedGroupTypes) continue
-                if (obj.optBoolean("hidden", false)) continue
-
-                val allArr = obj.optJSONArray("all") ?: continue
-                val nodesArr = JSONArray()
-                for (i in 0 until allArr.length()) {
-                    val nodeName = allArr.optString(i)
-                    val nodeObj = root.optJSONObject(nodeName)
-                    val delay = extractLastDelay(nodeObj)
-                    nodesArr.put(
-                        JSONObject()
-                            .put("name", nodeName)
-                            .put("delay", delay)
-                    )
-                }
-
-                groupsArray.put(
-                    JSONObject()
-                        .put("name", key)
-                        .put("type", type)
-                        .put("now", obj.optString("now", ""))
-                        .put("nodes", nodesArr)
-                )
-            }
-
-            return JSONObject()
-                .put("type", "proxies")
-                .put("groups", groupsArray)
-                .toString()
-        } finally {
-            conn.disconnect()
-        }
-    }
-
     private fun extractLastDelay(nodeObj: JSONObject?): Int {
         if (nodeObj == null) return 0
         val history = nodeObj.optJSONArray("history") ?: return 0
         if (history.length() == 0) return 0
         return history.optJSONObject(history.length() - 1)?.optInt("delay", 0) ?: 0
+    }
+
+    private fun fetchRawProxiesRoot(): Pair<Int, JSONObject?> {
+        val conn = openConnection("/proxies", "GET")
+        try {
+            val code = conn.responseCode
+            val body = readBody(conn)
+            if (code !in 200..299) return code to null
+            return code to JSONObject(body).getJSONObject("proxies")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun collectGroups(root: JSONObject): List<JSONObject> {
+        val list = mutableListOf<JSONObject>()
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val obj = root.optJSONObject(key) ?: continue
+            val type = obj.optString("type")
+            if (type !in allowedGroupTypes) continue
+            if (obj.optBoolean("hidden", false)) continue
+            if (obj.optJSONArray("all") == null) continue
+            list.add(
+                JSONObject()
+                    .put("name", key)
+                    .put("type", type)
+                    .put("now", obj.optString("now", ""))
+                    .put("count", obj.optJSONArray("all")?.length() ?: 0)
+            )
+        }
+        // 让包含“节点选择”的策略组排在最前面
+        list.sortByDescending { if (it.optString("name").contains("节点选择")) 1 else 0 }
+        return list
+    }
+
+    /**
+     * 仅返回策略组列表（极小 JSON，适合蓝牙传输）
+     */
+    fun fetchGroupsOnlyJson(): String {
+        val (code, root) = fetchRawProxiesRoot()
+        if (root == null) {
+            return JSONObject().put("type", "error").put("message", "HTTP $code").toString()
+        }
+        val arr = JSONArray()
+        collectGroups(root).forEach { arr.put(it) }
+        return JSONObject()
+            .put("type", "groups")
+            .put("groups", arr)
+            .toString()
+    }
+
+    /**
+     * 按需拉取单个策略组内的节点列表与最近延迟；不传 groupName 时默认匹配“节点选择”
+     */
+    fun fetchGroupNodesJson(requestedGroup: String? = null): String {
+        val (code, root) = fetchRawProxiesRoot()
+        if (root == null) {
+            return JSONObject().put("type", "error").put("message", "HTTP $code").toString()
+        }
+        val groups = collectGroups(root)
+        if (groups.isEmpty()) {
+            return JSONObject().put("type", "error").put("message", "未找到策略组").toString()
+        }
+
+        val targetName = when {
+            !requestedGroup.isNullOrBlank() && root.has(requestedGroup) -> requestedGroup
+            else -> groups.firstOrNull { it.optString("name").contains("节点选择") }?.optString("name")
+                ?: groups.first().optString("name")
+        }
+
+        val groupObj = root.getJSONObject(targetName)
+        val allArr = groupObj.optJSONArray("all") ?: JSONArray()
+        val nodesArr = JSONArray()
+        for (i in 0 until allArr.length()) {
+            val nodeName = allArr.optString(i)
+            val nodeObj = root.optJSONObject(nodeName)
+            nodesArr.put(
+                JSONObject()
+                    .put("name", nodeName)
+                    .put("delay", extractLastDelay(nodeObj))
+            )
+        }
+
+        return JSONObject()
+            .put("type", "nodes")
+            .put("group", targetName)
+            .put("now", groupObj.optString("now", ""))
+            .put("nodes", nodesArr)
+            .toString()
     }
 
     /**
@@ -156,6 +195,21 @@ class OpenClashApiClient(
             }
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /**
+     * 供手机端界面测试按钮使用：拉取精简策略组摘要
+     */
+    fun fetchCompactProxiesSummary(): String {
+        val (code, root) = fetchRawProxiesRoot()
+        if (root == null) return "请求失败：HTTP $code"
+        val groups = collectGroups(root)
+        return buildString {
+            appendLine("连接成功！共读取到 ${groups.size} 个策略组：")
+            for (g in groups) {
+                appendLine("• ${g.optString("name")} (${g.optString("type")}) -> 当前: ${g.optString("now")} [共 ${g.optInt("count")} 节点]")
+            }
         }
     }
 }
